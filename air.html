@@ -1,0 +1,149 @@
+import { useRef, useState, useCallback } from "react";
+import { useHandTracking, GestureMode } from "@/hooks/useHandTracking";
+import { DrawingState } from "@/types/drawing";
+import DrawingCanvas from "@/components/DrawingCanvas";
+import Toolbar from "@/components/Toolbar";
+import GestureHUD from "@/components/GestureHUD";
+import CelebrationOverlay from "@/components/CelebrationOverlay";
+
+const Index = () => {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [cameraEnabled, setCameraEnabled] = useState(true);
+  const [color, setColor] = useState("#00FFFF");
+  const [thickness, setThickness] = useState(6);
+  const [glow, setGlow] = useState(60);
+  const [currentMode, setCurrentMode] = useState<GestureMode>("idle");
+  const [celebrating, setCelebrating] = useState(false);
+  const [, setRenderTick] = useState(0);
+
+  const drawingStateRef = useRef<DrawingState>({
+    strokes: [],
+    undoneStrokes: [],
+    currentStroke: null,
+    offset: { x: 0, y: 0 },
+  });
+
+  const { handState, isLoading } = useHandTracking(videoRef, window.innerWidth, window.innerHeight, cameraEnabled);
+
+  const forceRender = useCallback(() => setRenderTick((t) => t + 1), []);
+
+  const handleModeChange = useCallback((mode: GestureMode) => {
+    setCurrentMode(mode);
+    if (mode === "celebrate") {
+      setCelebrating(true);
+      setTimeout(() => setCelebrating(false), 3000);
+    }
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    const state = drawingStateRef.current;
+    if (state.strokes.length > 0) {
+      const stroke = state.strokes.pop()!;
+      state.undoneStrokes.push(stroke);
+      forceRender();
+    }
+  }, [forceRender]);
+
+  const handleRedo = useCallback(() => {
+    const state = drawingStateRef.current;
+    if (state.undoneStrokes.length > 0) {
+      const stroke = state.undoneStrokes.pop()!;
+      state.strokes.push(stroke);
+      forceRender();
+    }
+  }, [forceRender]);
+
+  const handleClear = useCallback(() => {
+    const state = drawingStateRef.current;
+    state.strokes = [];
+    state.undoneStrokes = [];
+    state.currentStroke = null;
+    state.offset = { x: 0, y: 0 };
+    forceRender();
+  }, [forceRender]);
+
+  const handleDownload = useCallback(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+    const ctx = canvas.getContext("2d")!;
+
+    // Black background
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const state = drawingStateRef.current;
+    for (const stroke of state.strokes) {
+      if (stroke.points.length < 2) continue;
+      ctx.beginPath();
+      ctx.strokeStyle = stroke.color;
+      ctx.lineWidth = stroke.thickness;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      if (stroke.glow > 0) {
+        ctx.shadowColor = stroke.color;
+        ctx.shadowBlur = stroke.glow * 0.4;
+      }
+      const pts = stroke.points;
+      ctx.moveTo(pts[0].x + state.offset.x, pts[0].y + state.offset.y);
+      for (let i = 1; i < pts.length; i++) {
+        const prev = pts[i - 1];
+        const curr = pts[i];
+        const mx = (prev.x + curr.x) / 2 + state.offset.x;
+        const my = (prev.y + curr.y) / 2 + state.offset.y;
+        ctx.quadraticCurveTo(prev.x + state.offset.x, prev.y + state.offset.y, mx, my);
+      }
+      ctx.stroke();
+    }
+
+    const link = document.createElement("a");
+    link.download = "air-draw.png";
+    link.href = canvas.toDataURL("image/png");
+    link.click();
+  }, []);
+
+  const handleToggleCamera = useCallback(() => {
+    setCameraEnabled((prev) => !prev);
+  }, []);
+
+  return (
+    <div className="relative w-screen h-screen overflow-hidden bg-background">
+      <video ref={videoRef} className="hidden" playsInline autoPlay muted />
+
+      <DrawingCanvas
+        handState={handState}
+        color={color}
+        thickness={thickness}
+        glow={glow}
+        cameraEnabled={cameraEnabled}
+        videoRef={videoRef}
+        onModeChange={handleModeChange}
+        drawingStateRef={drawingStateRef}
+        onStateChange={forceRender}
+      />
+
+      <GestureHUD mode={currentMode} isLoading={isLoading} />
+
+      <Toolbar
+        color={color}
+        onColorChange={setColor}
+        thickness={thickness}
+        onThicknessChange={setThickness}
+        glow={glow}
+        onGlowChange={setGlow}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        onClear={handleClear}
+        onDownload={handleDownload}
+        cameraEnabled={cameraEnabled}
+        onToggleCamera={handleToggleCamera}
+        canUndo={drawingStateRef.current.strokes.length > 0}
+        canRedo={drawingStateRef.current.undoneStrokes.length > 0}
+      />
+
+      <CelebrationOverlay active={celebrating} />
+    </div>
+  );
+};
+
+export default Index;
